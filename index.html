@@ -1,0 +1,490 @@
+<!DOCTYPE html>
+<html lang="sk">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Skener · OCR PDF</title>
+<meta name="theme-color" content="#0f1115">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/tesseract.js/4.1.1/tesseract.min.js"></script>
+<style>
+  :root{
+    --bg:#0f1115;
+    --panel:#181b20;
+    --panel-2:#1f232b;
+    --line:#2a2f38;
+    --accent:#ff7a30;
+    --accent-dim:#a8501f;
+    --good:#34d399;
+    --text:#e8e8ea;
+    --muted:#8a8f98;
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  html,body{height:100%;}
+  body{
+    margin:0; background:var(--bg); color:var(--text);
+    font-family:'Inter',system-ui,sans-serif;
+    overflow:hidden; position:fixed; inset:0;
+  }
+  .mono{font-family:'IBM Plex Mono',monospace;}
+
+  #app{display:flex; flex-direction:column; height:100%;}
+
+  /* TOP BAR */
+  header{
+    display:flex; align-items:center; justify-content:space-between;
+    padding:10px 14px; background:var(--panel);
+    border-bottom:1px solid var(--line); z-index:5;
+  }
+  .brand{display:flex; align-items:center; gap:8px;}
+  .brand .dot{width:8px; height:8px; border-radius:50%; background:var(--accent); box-shadow:0 0 8px var(--accent);}
+  .brand b{font-family:'IBM Plex Mono',monospace; font-size:14px; letter-spacing:.04em;}
+  .pagecount{font-family:'IBM Plex Mono',monospace; font-size:12px; color:var(--muted);}
+
+  /* CAMERA STAGE */
+  #stage{
+    position:relative; flex:1; min-height:0; background:#000;
+    display:flex; align-items:center; justify-content:center;
+    overflow:hidden;
+  }
+  video{width:100%; height:100%; object-fit:cover; transition:filter .15s;}
+  video.bw{filter:grayscale(1) contrast(1.15);}
+
+  .scanline{
+    position:absolute; left:0; right:0; height:3px;
+    background:linear-gradient(90deg, transparent, var(--accent), transparent);
+    box-shadow:0 0 14px 2px var(--accent);}
+    top:0; opacity:0; pointer-events:none;
+  }
+  .scanline.run{animation:sweep .55s ease-in-out;}
+  @keyframes sweep{
+    0%{top:0%; opacity:1;}
+    100%{top:100%; opacity:0;}
+  }
+
+  .flash-overlay{
+    position:absolute; inset:0; background:#fff; opacity:0; pointer-events:none;
+  }
+  .flash-overlay.fire{animation:flashfx .25s ease-out;}
+  @keyframes flashfx{ 0%{opacity:.85;} 100%{opacity:0;} }
+
+  .frame-guides{
+    position:absolute; inset:18px; border:1.5px dashed rgba(255,255,255,.25);
+    border-radius:6px; pointer-events:none;
+  }
+
+  .stage-msg{
+    position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
+    flex-direction:column; gap:10px; padding:24px; text-align:center; color:var(--muted);
+    font-size:14px; background:#000;
+  }
+  .stage-msg button{margin-top:6px;}
+
+  /* CONTROLS UNDER CAMERA */
+  .ctrl-row{
+    display:flex; align-items:center; justify-content:space-between;
+    gap:10px; padding:12px 14px; background:var(--panel);
+    border-bottom:1px solid var(--line);
+  }
+  .toggle-group{display:flex; background:var(--panel-2); border-radius:10px; padding:3px; gap:3px;}
+  .toggle-group button{
+    border:none; background:transparent; color:var(--muted);
+    font-family:'IBM Plex Mono',monospace; font-size:12px; font-weight:600;
+    padding:8px 12px; border-radius:7px; letter-spacing:.03em;
+  }
+  .toggle-group button.active{background:var(--accent); color:#1a0d04;}
+
+  .iconbtn{
+    width:42px; height:42px; border-radius:10px; border:1px solid var(--line);
+    background:var(--panel-2); color:var(--text); display:flex; align-items:center; justify-content:center;
+    font-size:18px; position:relative;
+  }
+  .iconbtn.on{background:var(--accent); color:#1a0d04; border-color:var(--accent);}
+  .iconbtn[disabled]{opacity:.35;}
+
+  /* CAPTURE BAR */
+  .capture-bar{
+    display:flex; align-items:center; justify-content:center; gap:26px;
+    padding:16px 14px calc(16px + env(safe-area-inset-bottom)); background:var(--panel);
+  }
+  .shutter{
+    width:70px; height:70px; border-radius:50%; background:var(--accent);
+    border:4px solid #2a190c; box-shadow:0 0 0 3px var(--accent-dim);
+    display:flex; align-items:center; justify-content:center;
+  }
+  .shutter:active{transform:scale(.93);}
+  .shutter svg{width:26px; height:26px;}
+  .side-action{
+    width:48px; height:48px; border-radius:10px; background:var(--panel-2);
+    border:1px solid var(--line); display:flex; align-items:center; justify-content:center;
+    color:var(--text); font-size:18px; position:relative;
+  }
+  .badge{
+    position:absolute; top:-6px; right:-6px; background:var(--good); color:#06241a;
+    font-family:'IBM Plex Mono',monospace; font-size:10px; font-weight:700;
+    min-width:18px; height:18px; border-radius:9px; display:flex; align-items:center; justify-content:center;
+    padding:0 4px;
+  }
+
+  /* PAGE STRIP */
+  #strip{
+    display:flex; gap:8px; padding:10px 12px; overflow-x:auto; background:var(--bg);
+    border-bottom:1px solid var(--line);
+  }
+  #strip:empty{display:none;}
+  .thumb{
+    position:relative; flex:0 0 auto; width:54px; height:74px; border-radius:6px;
+    overflow:hidden; border:1px solid var(--line);
+  }
+  .thumb img{width:100%; height:100%; object-fit:cover; display:block;}
+  .thumb .num{
+    position:absolute; bottom:2px; left:3px; font-family:'IBM Plex Mono',monospace;
+    font-size:9px; background:rgba(0,0,0,.6); padding:1px 4px; border-radius:3px;
+  }
+  .thumb .del{
+    position:absolute; top:2px; right:2px; width:16px; height:16px; border-radius:50%;
+    background:rgba(0,0,0,.65); color:#fff; font-size:10px; display:flex; align-items:center; justify-content:center;
+    line-height:1;
+  }
+  .thumb .ocr-pending{
+    position:absolute; bottom:2px; right:2px; width:8px; height:8px; border-radius:50%;
+    background:var(--accent); box-shadow:0 0 6px var(--accent);
+    animation:pulse 1s infinite;
+  }
+  @keyframes pulse{0%,100%{opacity:.3;}50%{opacity:1;}}
+
+  /* EXPORT BAR */
+  #exportbar{
+    display:none; gap:8px; padding:10px 12px calc(10px + env(safe-area-inset-bottom));
+    background:var(--panel); border-top:1px solid var(--line);
+  }
+  #exportbar.show{display:flex;}
+  #exportbar button{
+    flex:1; display:flex; flex-direction:column; align-items:center; gap:3px;
+    background:var(--panel-2); border:1px solid var(--line); color:var(--text);
+    padding:9px 4px; border-radius:10px; font-size:10px; font-family:'IBM Plex Mono',monospace;
+    letter-spacing:.02em;
+  }
+  #exportbar button svg{width:18px; height:18px;}
+  #exportbar button.primary{background:var(--accent); color:#1a0d04; border-color:var(--accent);}
+
+  /* TOAST */
+  #toast{
+    position:fixed; left:50%; bottom:18px; transform:translateX(-50%) translateY(20px);
+    background:#000; color:#fff; padding:9px 16px; border-radius:20px; font-size:13px;
+    opacity:0; transition:all .25s; pointer-events:none; z-index:50; white-space:nowrap;
+    border:1px solid var(--line);
+  }
+  #toast.show{opacity:1; transform:translateX(-50%) translateY(0);}
+
+  button{cursor:pointer;}
+  svg{display:block;}
+</style>
+</head>
+<body>
+<div id="app">
+
+  <header>
+    <div class="brand"><span class="dot"></span><b>SKENER</b></div>
+    <div class="pagecount mono"><span id="pcount">0</span> strán</div>
+  </header>
+
+  <div id="stage">
+    <video id="video" autoplay playsinline muted></video>
+    <div class="frame-guides"></div>
+    <div class="scanline" id="scanline"></div>
+    <div class="flash-overlay" id="flashfx"></div>
+    <div class="stage-msg" id="stageMsg" style="display:none;">
+      <div>Kamera nie je dostupná.<br>Povoľ prístup ku kamere v prehliadači.</div>
+      <button class="iconbtn" id="retryCam" style="width:auto; padding:10px 16px;">Skúsiť znova</button>
+    </div>
+  </div>
+
+  <canvas id="canvas" style="display:none;"></canvas>
+
+  <div class="ctrl-row">
+    <div class="toggle-group">
+      <button id="modeColor" class="active">FARBA</button>
+      <button id="modeBw">Č/B</button>
+    </div>
+    <div style="display:flex; gap:8px;">
+      <button class="iconbtn" id="torchBtn" title="Blesk" disabled>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>
+      </button>
+      <button class="iconbtn" id="flipBtn" title="Otočiť kameru">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 1l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="M7 23l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+      </button>
+    </div>
+  </div>
+
+  <div id="strip"></div>
+
+  <div class="capture-bar">
+    <button class="side-action" id="ocrBtn" title="Zobraziť OCR text">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7V4h16v3"/><path d="M9 20h6"/><path d="M12 4v16"/></svg>
+      <span class="badge" id="ocrBadge" style="display:none;">0</span>
+    </button>
+    <button class="shutter" id="shutterBtn">
+      <svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="#1a0d04" stroke-width="2"/></svg>
+    </button>
+    <button class="side-action" id="doneBtn" title="Hotovo">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 6 9 17l-5-5"/></svg>
+    </button>
+  </div>
+
+  <div id="exportbar">
+    <button id="btnShare">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg>
+      Zdieľať
+    </button>
+    <button id="btnPrint">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9V2h12v7"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
+      Tlačiť
+    </button>
+    <button id="btnSave" class="primary">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></svg>
+      Uložiť PDF
+    </button>
+  </div>
+
+</div>
+
+<div id="toast"></div>
+
+<script>
+(function(){
+  const video = document.getElementById('video');
+  const canvas = document.getElementById('canvas');
+  const stage = document.getElementById('stage');
+  const stageMsg = document.getElementById('stageMsg');
+  const scanline = document.getElementById('scanline');
+  const flashfx = document.getElementById('flashfx');
+  const strip = document.getElementById('strip');
+  const pcount = document.getElementById('pcount');
+  const exportbar = document.getElementById('exportbar');
+  const ocrBadge = document.getElementById('ocrBadge');
+  const toast = document.getElementById('toast');
+
+  let stream = null;
+  let track = null;
+  let torchOn = false;
+  let mode = 'color'; // 'color' | 'bw'
+  let facing = 'environment';
+  let pages = []; // {id, dataUrl, w, h, ocrText, ocrDone}
+  let pageId = 0;
+  let ocrWorker = null;
+
+  function showToast(msg){
+    toast.textContent = msg;
+    toast.classList.add('show');
+    clearTimeout(showToast._t);
+    showToast._t = setTimeout(()=>toast.classList.remove('show'), 1800);
+  }
+
+  async function startCamera(){
+    stopCamera();
+    try{
+      stream = await navigator.mediaDevices.getUserMedia({
+        video:{ facingMode: facing, width:{ideal:1920}, height:{ideal:1080} },
+        audio:false
+      });
+      video.srcObject = stream;
+      track = stream.getVideoTracks()[0];
+      stageMsg.style.display = 'none';
+      const caps = track.getCapabilities ? track.getCapabilities() : {};
+      document.getElementById('torchBtn').disabled = !caps.torch;
+    }catch(e){
+      stageMsg.style.display = 'flex';
+    }
+  }
+  function stopCamera(){
+    if(stream){ stream.getTracks().forEach(t=>t.stop()); }
+    stream = null; track = null;
+  }
+
+  document.getElementById('retryCam').onclick = startCamera;
+  document.getElementById('flipBtn').onclick = ()=>{
+    facing = facing === 'environment' ? 'user' : 'environment';
+    torchOn = false;
+    startCamera();
+  };
+  document.getElementById('torchBtn').onclick = async ()=>{
+    if(!track) return;
+    torchOn = !torchOn;
+    try{
+      await track.applyConstraints({advanced:[{torch:torchOn}]});
+      document.getElementById('torchBtn').classList.toggle('on', torchOn);
+    }catch(e){
+      showToast('Blesk nie je podporovaný na tomto zariadení');
+      torchOn = false;
+    }
+  };
+
+  document.getElementById('modeColor').onclick = ()=> setMode('color');
+  document.getElementById('modeBw').onclick = ()=> setMode('bw');
+  function setMode(m){
+    mode = m;
+    document.getElementById('modeColor').classList.toggle('active', m==='color');
+    document.getElementById('modeBw').classList.toggle('active', m==='bw');
+    video.classList.toggle('bw', m==='bw');
+  }
+
+  function getOcrWorker(){
+    if(!ocrWorker){
+      ocrWorker = Tesseract.createWorker('ces+eng', 1, { logger:()=>{} }).catch(()=>{
+        return Tesseract.createWorker('eng');
+      });
+    }
+    return ocrWorker;
+  }
+
+  async function runOcr(page){
+    try{
+      const worker = await getOcrWorker();
+      const { data } = await worker.recognize(page.dataUrl);
+      page.ocrText = (data && data.text) ? data.text.trim() : '';
+    }catch(e){
+      page.ocrText = '';
+    }
+    page.ocrDone = true;
+    updateOcrBadge();
+    renderStrip();
+  }
+
+  function updateOcrBadge(){
+    const pending = pages.filter(p=>!p.ocrDone).length;
+    if(pending>0){ ocrBadge.style.display='flex'; ocrBadge.textContent = pending; }
+    else { ocrBadge.style.display='none'; }
+  }
+
+  function capture(){
+    if(!video.videoWidth) return;
+    scanline.classList.remove('run'); void scanline.offsetWidth; scanline.classList.add('run');
+    flashfx.classList.remove('fire'); void flashfx.offsetWidth; flashfx.classList.add('fire');
+    if(navigator.vibrate) navigator.vibrate(30);
+
+    const w = video.videoWidth, h = video.videoHeight;
+    canvas.width = w; canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(video, 0, 0, w, h);
+
+    if(mode === 'bw'){
+      const img = ctx.getImageData(0,0,w,h);
+      const d = img.data;
+      for(let i=0;i<d.length;i+=4){
+        const gray = d[i]*0.299 + d[i+1]*0.587 + d[i+2]*0.114;
+        const v = gray > 150 ? Math.min(255, gray*1.15) : gray*0.85; // light contrast boost
+        d[i]=d[i+1]=d[i+2]=v;
+      }
+      ctx.putImageData(img,0,0);
+    }
+
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
+    const page = { id: ++pageId, dataUrl, w, h, ocrText:'', ocrDone:false };
+    pages.push(page);
+    renderStrip();
+    updateOcrBadge();
+    runOcr(page);
+  }
+
+  function renderStrip(){
+    strip.innerHTML = '';
+    pages.forEach((p, idx)=>{
+      const el = document.createElement('div');
+      el.className = 'thumb';
+      el.innerHTML = `<img src="${p.dataUrl}"><span class="num mono">${idx+1}</span><button class="del">×</button>${!p.ocrDone?'<span class="ocr-pending"></span>':''}`;
+      el.querySelector('.del').onclick = (e)=>{
+        e.stopPropagation();
+        pages = pages.filter(pp=>pp.id!==p.id);
+        renderStrip(); updateCount(); updateOcrBadge();
+        exportbar.classList.toggle('show', pages.length>0);
+      };
+      strip.appendChild(el);
+    });
+    updateCount();
+    if(strip.lastChild) strip.lastChild.scrollIntoView({inline:'end'});
+  }
+  function updateCount(){ pcount.textContent = pages.length; }
+
+  document.getElementById('shutterBtn').onclick = capture;
+  document.getElementById('doneBtn').onclick = ()=>{
+    if(pages.length===0){ showToast('Najprv naskenuj aspoň jednu stranu'); return; }
+    exportbar.classList.add('show');
+    showToast(pages.length+' strán pripravených');
+  };
+  document.getElementById('ocrBtn').onclick = async ()=>{
+    if(pages.length===0){ showToast('Žiadne naskenované strany'); return; }
+    const notDone = pages.some(p=>!p.ocrDone);
+    if(notDone){ showToast('OCR ešte prebieha…'); }
+    const text = pages.map((p,i)=>`— Strana ${i+1} —\n${p.ocrText||'(žiadny text nerozpoznaný)'}`).join('\n\n');
+    const w = window.open('', '_blank');
+    if(w){
+      w.document.write('<pre style="white-space:pre-wrap;font-family:monospace;padding:16px;font-size:14px;">'+
+        text.replace(/&/g,'&amp;').replace(/</g,'&lt;')+'</pre>');
+    } else {
+      showToast('Povoľ vyskakovacie okná pre zobrazenie textu');
+    }
+  };
+
+  async function buildPdf(){
+    const { jsPDF } = window.jspdf;
+    let doc = null;
+    for(let i=0;i<pages.length;i++){
+      const p = pages[i];
+      const orient = p.w >= p.h ? 'l' : 'p';
+      if(!doc){ doc = new jsPDF({orientation:orient, unit:'pt', format:[p.w, p.h]}); }
+      else { doc.addPage([p.w, p.h], orient); }
+      doc.addImage(p.dataUrl, 'JPEG', 0, 0, p.w, p.h);
+      if(p.ocrText){
+        doc.setFontSize(10);
+        try{
+          doc.text(p.ocrText, 4, 12, { maxWidth: p.w-8, renderingMode:'invisible' });
+        }catch(e){}
+      }
+    }
+    return doc;
+  }
+
+  document.getElementById('btnSave').onclick = async ()=>{
+    if(pages.length===0) return;
+    showToast('Generujem PDF…');
+    const doc = await buildPdf();
+    doc.save('scan_'+Date.now()+'.pdf');
+  };
+
+  document.getElementById('btnPrint').onclick = async ()=>{
+    if(pages.length===0) return;
+    showToast('Pripravujem tlač…');
+    const doc = await buildPdf();
+    const blobUrl = doc.output('bloburl');
+    const w = window.open(blobUrl, '_blank');
+    if(w){
+      w.onload = ()=>{ try{ w.print(); }catch(e){} };
+    } else {
+      showToast('Povoľ vyskakovacie okná pre tlač');
+    }
+  };
+
+  document.getElementById('btnShare').onclick = async ()=>{
+    if(pages.length===0) return;
+    showToast('Pripravujem zdieľanie…');
+    const doc = await buildPdf();
+    const blob = doc.output('blob');
+    const file = new File([blob], 'scan_'+Date.now()+'.pdf', {type:'application/pdf'});
+    if(navigator.canShare && navigator.canShare({files:[file]})){
+      try{
+        await navigator.share({ files:[file], title:'Scan PDF' });
+      }catch(e){ /* user cancelled */ }
+    } else {
+      doc.save('scan_'+Date.now()+'.pdf');
+      showToast('Zdieľanie nepodporované — PDF stiahnuté');
+    }
+  };
+
+  startCamera();
+})();
+</script>
+</body>
+</html>
